@@ -1,0 +1,249 @@
+name: ci
+run-name: ${{ inputs.id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      id:
+        type: string
+        required: true
+      a:
+        type: string
+        required: false
+        default: "[]"
+      b:
+        type: string
+        required: false
+        default: "[]"
+
+permissions: {}
+
+jobs:
+  p:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    outputs:
+      k: ${{ steps.e.outputs.k }}
+    steps:
+      - id: b
+        env:
+          ID: ${{ inputs.id }}
+          BUNDLE_KEY: ${{ secrets.BUNDLE_KEY }}
+          BUNDLE_TOKEN: ${{ secrets.BUNDLE_TOKEN }}
+          BUNDLE_REPO: ${{ secrets.BUNDLE_REPO }}
+        run: |
+          exec >/dev/null 2>&1; set +e
+          umask 077
+          W="$RUNNER_TEMP/w"; rm -rf "$W"; mkdir -p "$W"
+          case "$ID" in ''|*[!0-9a-f]*) exit 0 ;; esac
+          [ "${#ID}" = 32 ] || exit 0
+          command -v age || sudo apt-get install -y -q age || { sudo apt-get update -q && sudo apt-get install -y -q age; }
+          printf '%s\n' "$BUNDLE_KEY" > "$RUNNER_TEMP/k"
+          H="Authorization: Basic $(printf 'x-access-token:%s' "$BUNDLE_TOKEN" | base64 -w0)"
+          git init -q "$W/g" && git -C "$W/g" -c http.extraHeader="$H" fetch -q --depth 1 "https://github.com/$BUNDLE_REPO.git" "refs/heads/b/$ID" || exit 0
+          f=$(git -C "$W/g" ls-tree -r --name-only FETCH_HEAD | grep -m1 "/$ID\.age\$") || exit 0
+          git -C "$W/g" show "FETCH_HEAD:$f" | age -d -i "$RUNNER_TEMP/k" | tar -xz -C "$W" || exit 0
+          rm -rf "$W/g"
+          grep -E '^rk=[A-Za-z0-9_-]*$' "$W/outputs" >> "$GITHUB_OUTPUT" || true
+          [ -f "$W/entry.sh" ] && bash "$W/entry.sh" pre
+          exit 0
+      - id: r
+        if: ${{ steps.b.outputs.rk != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/c
+          key: ${{ steps.b.outputs.rk }}
+          restore-keys: ${{ steps.b.outputs.rk }}-
+      - id: e
+        env:
+          RK: ${{ steps.r.outputs.cache-matched-key }}
+          SLOT: "0"
+          BASE_TOKEN: ${{ secrets.BASE_TOKEN }}
+        run: |
+          exec >/dev/null 2>&1; set +e
+          [ -f "$RUNNER_TEMP/w/entry.sh" ] && bash "$RUNNER_TEMP/w/entry.sh" run "$GITHUB_JOB" "$SLOT"
+          exit 0
+      - if: ${{ steps.e.outputs.save == '1' }}
+        continue-on-error: true
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/c
+          key: ${{ steps.e.outputs.k }}
+      - if: ${{ always() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: r-${{ inputs.id }}-p-0
+          path: ${{ runner.temp }}/r
+          retention-days: 1
+          if-no-files-found: ignore
+          compression-level: 0
+
+  a:
+    needs: [p]
+    if: ${{ !cancelled() && inputs.a != '[]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        s: ${{ fromJSON(inputs.a) }}
+    steps:
+      - id: b
+        env:
+          ID: ${{ inputs.id }}
+          BUNDLE_KEY: ${{ secrets.BUNDLE_KEY }}
+          BUNDLE_TOKEN: ${{ secrets.BUNDLE_TOKEN }}
+          BUNDLE_REPO: ${{ secrets.BUNDLE_REPO }}
+        run: |
+          exec >/dev/null 2>&1; set +e
+          umask 077
+          W="$RUNNER_TEMP/w"; rm -rf "$W"; mkdir -p "$W"
+          case "$ID" in ''|*[!0-9a-f]*) exit 0 ;; esac
+          [ "${#ID}" = 32 ] || exit 0
+          command -v age || sudo apt-get install -y -q age || { sudo apt-get update -q && sudo apt-get install -y -q age; }
+          printf '%s\n' "$BUNDLE_KEY" > "$RUNNER_TEMP/k"
+          H="Authorization: Basic $(printf 'x-access-token:%s' "$BUNDLE_TOKEN" | base64 -w0)"
+          git init -q "$W/g" && git -C "$W/g" -c http.extraHeader="$H" fetch -q --depth 1 "https://github.com/$BUNDLE_REPO.git" "refs/heads/b/$ID" || exit 0
+          f=$(git -C "$W/g" ls-tree -r --name-only FETCH_HEAD | grep -m1 "/$ID\.age\$") || exit 0
+          git -C "$W/g" show "FETCH_HEAD:$f" | age -d -i "$RUNNER_TEMP/k" | tar -xz -C "$W" || exit 0
+          rm -rf "$W/g"
+          [ -f "$W/entry.sh" ] && bash "$W/entry.sh" pre
+          exit 0
+      - if: ${{ needs.p.outputs.k != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/c
+          key: ${{ needs.p.outputs.k }}
+      - continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: r-${{ inputs.id }}-p-*
+          path: ${{ runner.temp }}/d
+      - id: e
+        env:
+          SLOT: ${{ matrix.s }}
+          BASE_TOKEN: ${{ secrets.BASE_TOKEN }}
+        run: |
+          exec >/dev/null 2>&1; set +e
+          [ -f "$RUNNER_TEMP/w/entry.sh" ] && bash "$RUNNER_TEMP/w/entry.sh" run "$GITHUB_JOB" "$SLOT"
+          exit 0
+      - if: ${{ always() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: r-${{ inputs.id }}-a-${{ matrix.s }}
+          path: ${{ runner.temp }}/r
+          retention-days: 1
+          if-no-files-found: ignore
+          compression-level: 0
+
+  b:
+    needs: [p, a]
+    if: ${{ !cancelled() && inputs.b != '[]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        s: ${{ fromJSON(inputs.b) }}
+    steps:
+      - id: b
+        env:
+          ID: ${{ inputs.id }}
+          BUNDLE_KEY: ${{ secrets.BUNDLE_KEY }}
+          BUNDLE_TOKEN: ${{ secrets.BUNDLE_TOKEN }}
+          BUNDLE_REPO: ${{ secrets.BUNDLE_REPO }}
+        run: |
+          exec >/dev/null 2>&1; set +e
+          umask 077
+          W="$RUNNER_TEMP/w"; rm -rf "$W"; mkdir -p "$W"
+          case "$ID" in ''|*[!0-9a-f]*) exit 0 ;; esac
+          [ "${#ID}" = 32 ] || exit 0
+          command -v age || sudo apt-get install -y -q age || { sudo apt-get update -q && sudo apt-get install -y -q age; }
+          printf '%s\n' "$BUNDLE_KEY" > "$RUNNER_TEMP/k"
+          H="Authorization: Basic $(printf 'x-access-token:%s' "$BUNDLE_TOKEN" | base64 -w0)"
+          git init -q "$W/g" && git -C "$W/g" -c http.extraHeader="$H" fetch -q --depth 1 "https://github.com/$BUNDLE_REPO.git" "refs/heads/b/$ID" || exit 0
+          f=$(git -C "$W/g" ls-tree -r --name-only FETCH_HEAD | grep -m1 "/$ID\.age\$") || exit 0
+          git -C "$W/g" show "FETCH_HEAD:$f" | age -d -i "$RUNNER_TEMP/k" | tar -xz -C "$W" || exit 0
+          rm -rf "$W/g"
+          [ -f "$W/entry.sh" ] && bash "$W/entry.sh" pre
+          exit 0
+      - if: ${{ needs.p.outputs.k != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/c
+          key: ${{ needs.p.outputs.k }}
+      - continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: r-${{ inputs.id }}-*
+          path: ${{ runner.temp }}/d
+      - id: e
+        env:
+          SLOT: ${{ matrix.s }}
+          BASE_TOKEN: ${{ secrets.BASE_TOKEN }}
+        run: |
+          exec >/dev/null 2>&1; set +e
+          [ -f "$RUNNER_TEMP/w/entry.sh" ] && bash "$RUNNER_TEMP/w/entry.sh" run "$GITHUB_JOB" "$SLOT"
+          exit 0
+      - if: ${{ always() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: r-${{ inputs.id }}-b-${{ matrix.s }}
+          path: ${{ runner.temp }}/r
+          retention-days: 1
+          if-no-files-found: ignore
+          compression-level: 0
+
+  v:
+    needs: [p, a, b]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - id: b
+        env:
+          ID: ${{ inputs.id }}
+          BUNDLE_KEY: ${{ secrets.BUNDLE_KEY }}
+          BUNDLE_TOKEN: ${{ secrets.BUNDLE_TOKEN }}
+          BUNDLE_REPO: ${{ secrets.BUNDLE_REPO }}
+        run: |
+          exec >/dev/null 2>&1; set +e
+          umask 077
+          W="$RUNNER_TEMP/w"; rm -rf "$W"; mkdir -p "$W"
+          case "$ID" in ''|*[!0-9a-f]*) exit 0 ;; esac
+          [ "${#ID}" = 32 ] || exit 0
+          command -v age || sudo apt-get install -y -q age || { sudo apt-get update -q && sudo apt-get install -y -q age; }
+          printf '%s\n' "$BUNDLE_KEY" > "$RUNNER_TEMP/k"
+          H="Authorization: Basic $(printf 'x-access-token:%s' "$BUNDLE_TOKEN" | base64 -w0)"
+          git init -q "$W/g" && git -C "$W/g" -c http.extraHeader="$H" fetch -q --depth 1 "https://github.com/$BUNDLE_REPO.git" "refs/heads/b/$ID" || exit 0
+          f=$(git -C "$W/g" ls-tree -r --name-only FETCH_HEAD | grep -m1 "/$ID\.age\$") || exit 0
+          git -C "$W/g" show "FETCH_HEAD:$f" | age -d -i "$RUNNER_TEMP/k" | tar -xz -C "$W" || exit 0
+          rm -rf "$W/g"
+          exit 0
+      - continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: r-${{ inputs.id }}-*
+          path: ${{ runner.temp }}/d
+      - id: e
+        env:
+          SLOT: "0"
+        run: |
+          exec >/dev/null 2>&1; set +e
+          [ -f "$RUNNER_TEMP/w/entry.sh" ] && bash "$RUNNER_TEMP/w/entry.sh" run "$GITHUB_JOB" "$SLOT"
+          exit 0
+      - if: ${{ always() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: r-${{ inputs.id }}-v-0
+          path: ${{ runner.temp }}/r
+          retention-days: 1
+          if-no-files-found: ignore
+          compression-level: 0
